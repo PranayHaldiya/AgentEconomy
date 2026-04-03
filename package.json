@@ -1,0 +1,39 @@
+{
+  "name": "agent-economy",
+  "version": "1.0.0",
+  "description": "A live multi-agent micro-economy where 3 AI agents trade services via x402, governed by OWS policy engine",
+  "scripts": {
+    "setup": "tsx --env-file=.env src/setup/create-wallets.ts",
+    "researcher": "tsx --env-file=.env src/agents/researcher.ts",
+    "writer": "tsx --env-file=.env src/agents/writer.ts",
+    "publisher": "tsx --env-file=.env src/agents/publisher.ts",
+    "dev": "tsx --env-file=.env src/start-all.ts",
+    "trigger": "tsx --env-file=.env src/trigger/run-economy.ts"
+  },
+  "keywords": [
+    "ows",
+    "x402",
+    "agent-economy",
+    "hackathon"
+  ],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "@open-wallet-standard/core": "^1.2.0",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/ws": "^8.18.1",
+    "@x402/core": "^2.9.0",
+    "@x402/evm": "^2.9.0",
+    "@x402/express": "^2.9.0",
+    "@x402/fetch": "^2.9.0",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.0",
+    "express": "^5.2.1",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2",
+    "viem": "^2.47.6",
+    "ws": "^8.20.0"
+  }
+}
