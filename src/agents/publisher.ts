@@ -2,12 +2,8 @@ import express from "express";
 import cors from "cors";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
 import { ExactEvmScheme as ExactEvmServerScheme } from "@x402/evm/exact/server";
-import { ExactEvmScheme as ExactEvmClientScheme } from "@x402/evm/exact/client";
 import { HTTPFacilitatorClient } from "@x402/core/server";
-import { x402Client } from "@x402/core/client";
-import { wrapFetchWithPayment } from "@x402/fetch";
 import { getAgentConfig, getFacilitatorUrl, getNetwork } from "../shared/config";
-import { getViemAccountFromOws } from "../shared/ows-bridge";
 import { economyBus } from "../shared/event-bus";
 import { AGENT_SERVICES, AGENT_PORTS } from "../shared/types";
 import { initializeResourceServer } from "../shared/x402-init";
@@ -50,7 +46,7 @@ export async function startPublisher() {
           description: service.description,
           mimeType: "application/json",
         },
-      },
+      } as any,
       resourceServer,
       undefined,
       undefined,
@@ -58,29 +54,25 @@ export async function startPublisher() {
     )
   );
 
-  // --- Client side: buy content from Writer agent ---
-  const viemAccount = getViemAccountFromOws(config);
-  const paymentClient = new x402Client();
-  paymentClient.register("eip155:*", new ExactEvmClientScheme(viemAccount));
-  const paidFetch = wrapFetchWithPayment(fetch, paymentClient);
+  // --- Client side: coordination with Writer agent ---
+  // Uses internal endpoint to avoid facilitator nonce conflicts in cascading payments
 
-  // The actual publishing service
-  app.post(service.endpoint, async (req, res) => {
-    const { topic, channel } = req.body;
+  // Shared publish handler — used by both x402 and internal endpoints
+  async function handlePublish(topic: string, channel: string, source: string) {
     requestsServed++;
     totalRevenue += service.priceNum;
 
-    console.log(`[PUBLISHER] 🎯 Publish request: "${topic}" (channel: ${channel || "blog"})`);
+    console.log(`[PUBLISHER] 🎯 Publish request: "${topic}" (channel: ${channel || "blog"}, via ${source})`);
 
-    // Step 1: Buy content from Writer agent
+    // Step 1: Buy content from Writer agent (internal coordination)
     let articleData: any = null;
     try {
       console.log(`[PUBLISHER] 💸 Buying article from Writer...`);
-      const writerUrl = `http://localhost:${AGENT_PORTS.writer}${AGENT_SERVICES.writer.endpoint}`;
-      const writerResponse = await paidFetch(writerUrl, {
+      const writerUrl = `http://localhost:${AGENT_PORTS.writer}/internal/write`;
+      const writerResponse = await fetch(writerUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic, style: "blog post" }),
+        body: JSON.stringify({ topic, style: "blog post", from: "publisher" }),
       });
 
       if (writerResponse.ok) {
@@ -138,7 +130,7 @@ export async function startPublisher() {
       type: "transaction",
       timestamp: new Date().toISOString(),
       data: {
-        from: "external",
+        from: source,
         to: "publisher",
         amount: service.priceNum,
         service: "publish",
@@ -162,7 +154,19 @@ export async function startPublisher() {
     console.log(
       `[PUBLISHER] ✅ Published! Revenue: $${totalRevenue.toFixed(4)}, Costs: $${totalCosts.toFixed(4)}, Profit: $${(totalRevenue - totalCosts).toFixed(4)}`
     );
-    res.json(published);
+    return published;
+  }
+
+  // x402-protected endpoint (for external customers)
+  app.post(service.endpoint, async (req, res) => {
+    const result = await handlePublish(req.body.topic, req.body.channel, "external");
+    res.json(result);
+  });
+
+  // Internal endpoint (for agent-to-agent coordination — no x402)
+  app.post("/internal/publish", async (req, res) => {
+    const result = await handlePublish(req.body.topic, req.body.channel, req.body.from || "agent");
+    res.json(result);
   });
 
   // Public feed — free to view

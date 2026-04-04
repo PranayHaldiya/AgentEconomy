@@ -1,16 +1,24 @@
 /**
  * Trigger the AgentEconomy supply chain with real x402 payments.
  *
- * This simulates an external "customer" paying the Publisher,
- * which cascades payments: Customer -> Publisher -> Writer -> Researcher
+ * Architecture:
+ *   - Customer makes x402 payments to agents (real on-chain USDC via EIP-3009)
+ *   - Agents coordinate internally (no x402) to avoid facilitator nonce conflicts
+ *
+ * Demo flow:
+ *   1. Customer → Publisher ($0.10) — Publisher auto-calls Writer → Researcher internally
+ *   2. Customer → Researcher ($0.02) — Direct standalone payment
+ *   3. Customer → Writer ($0.05) — Writer auto-calls Researcher internally
  */
 import { x402Client } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
-import { wrapFetchWithPayment } from "@x402/fetch";
 import { mnemonicToAccount } from "viem/accounts";
+import { paidFetch } from "../shared/paid-fetch";
 import dotenv from "dotenv";
 
 dotenv.config();
+
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 async function main() {
 // Use a dedicated CUSTOMER wallet — separate from any agent
@@ -27,46 +35,36 @@ console.log(`   Network: Base Sepolia (eip155:84532)\n`);
 // Set up x402 payment client
 const paymentClient = new x402Client();
 paymentClient.register("eip155:*", new ExactEvmScheme(customerAccount));
-const paidFetch = wrapFetchWithPayment(fetch, paymentClient);
 
 const topic = process.argv[2] || "autonomous AI agent economies";
 
 console.log(`🚀 Triggering economy with topic: "${topic}"\n`);
 console.log("═".repeat(60));
 
-// Step 1: Pay Researcher directly
-console.log("\n📡 Step 1: Paying RESEARCHER for research ($0.02)...");
-try {
-  const researchRes = await paidFetch("http://localhost:4001/api/research", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ topic }),
-  });
-  const research = await researchRes.json();
-  console.log(`   ✅ Status: ${researchRes.status}`);
-  console.log(`   📄 Findings: ${(research as any).findings?.length || 0} insights`);
-} catch (err: any) {
-  console.log(`   ❌ Failed: ${err.message}`);
-}
+// === PRIMARY DEMO: Full Supply Chain Cascade ===
+console.log("\n🎯 FULL CASCADE: Customer → Publisher → Writer → Researcher");
+console.log("   Customer pays Publisher $0.10 via x402 (on-chain USDC)");
+console.log("   Publisher auto-coordinates Writer & Researcher internally\n");
 
-console.log("\n" + "─".repeat(60));
-
-// Step 2: Pay Writer (who pays Researcher internally)
-console.log("\n✍️  Step 2: Paying WRITER for article ($0.05)...");
-console.log("   (Writer will auto-pay Researcher $0.02 from its wallet)");
 try {
-  const writeRes = await paidFetch("http://localhost:4002/api/write", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ topic, style: "blog" }),
-  });
-  console.log(`   ✅ Status: ${writeRes.status}`);
-  if (writeRes.ok) {
-    const article = await writeRes.json() as any;
-    console.log(`   📝 Title: ${article?.title}`);
-    console.log(`   📊 Words: ${article?.wordCount}`);
+  const pubRes = await paidFetch(
+    "http://localhost:4003/api/publish",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic, channel: "blog" }),
+    },
+    paymentClient
+  );
+
+  if (pubRes.ok) {
+    const published = await pubRes.json() as any;
+    console.log(`   ✅ Published: "${published?.title}"`);
+    console.log(`   🔗 URL: ${published?.url}`);
+    console.log(`   💰 Supply chain: $${published?.supplyChain?.totalCost?.toFixed(2)}`);
+    console.log(`   📊 Content: ${published?.content?.substring(0, 100)}...`);
   } else {
-    console.log(`   ⚠️ Non-OK response: ${writeRes.statusText}`);
+    console.log(`   ⚠️ Status ${pubRes.status}: ${pubRes.statusText}`);
   }
 } catch (err: any) {
   console.log(`   ❌ Failed: ${err.message}`);
@@ -74,25 +72,52 @@ try {
 
 console.log("\n" + "─".repeat(60));
 
-// Step 3: Pay Publisher (who pays Writer, who pays Researcher)
-console.log("\n🎯 Step 3: Paying PUBLISHER ($0.10)...");
-console.log("   (Full cascade: Publisher -> Writer $0.05 -> Researcher $0.02)");
+// Wait for on-chain settlement to confirm before next payment
+console.log("\n⏳ Waiting for on-chain settlement (5s)...");
+await wait(5000);
+
+// === SECOND DEMO: Direct Agent Payments ===
+console.log("\n📡 DIRECT: Customer → Researcher ($0.02)");
 try {
-  const pubRes = await paidFetch("http://localhost:4003/api/publish", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ topic, channel: "blog" }),
-  });
-  console.log(`   ✅ Status: ${pubRes.status}`);
-  if (pubRes.ok) {
-    const published = await pubRes.json() as any;
-    console.log(`   📰 Published: ${published?.title}`);
-    console.log(`   🔗 URL: ${published?.url}`);
-    if (published?.supplyChain) {
-      console.log(`   💰 Supply chain cost: $${published.supplyChain.totalCost}`);
-    }
+  const researchRes = await paidFetch(
+    "http://localhost:4001/api/research",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic }),
+    },
+    paymentClient
+  );
+  if (researchRes.ok) {
+    const research = await researchRes.json() as any;
+    console.log(`   ✅ Findings: ${research.findings?.length || 0} insights`);
   } else {
-    console.log(`   ⚠️ Non-OK response: ${pubRes.statusText}`);
+    console.log(`   ⚠️ Status ${researchRes.status}`);
+  }
+} catch (err: any) {
+  console.log(`   ❌ Failed: ${err.message}`);
+}
+
+await wait(5000);
+
+console.log("\n✍️  DIRECT: Customer → Writer ($0.05)");
+console.log("   (Writer auto-pays Researcher $0.02 from its own wallet)");
+try {
+  const writeRes = await paidFetch(
+    "http://localhost:4002/api/write",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic, style: "blog" }),
+    },
+    paymentClient
+  );
+  if (writeRes.ok) {
+    const article = await writeRes.json() as any;
+    console.log(`   ✅ Title: "${article?.title}"`);
+    console.log(`   📊 Words: ${article?.wordCount}`);
+  } else {
+    console.log(`   ⚠️ Status ${writeRes.status}`);
   }
 } catch (err: any) {
   console.log(`   ❌ Failed: ${err.message}`);

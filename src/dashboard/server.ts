@@ -2,7 +2,6 @@ import express from "express";
 import cors from "cors";
 import { WebSocketServer, WebSocket } from "ws";
 import * as http from "http";
-import * as path from "path";
 import { economyBus } from "../shared/event-bus";
 import { AGENT_PORTS } from "../shared/types";
 
@@ -91,11 +90,31 @@ export function startDashboardServer() {
     });
   });
 
-  // Serve static dashboard files
-  const publicDir = path.join(__dirname, "public");
-  app.use(express.static(publicDir));
-  app.get("/", (_req, res) => {
-    res.sendFile(path.join(publicDir, "index.html"));
+  // Dashboard trigger: proxy to publisher's internal endpoint
+  app.post("/api/trigger", async (req, res) => {
+    const { topic } = req.body;
+    try {
+      const resp = await fetch(`http://localhost:${AGENT_PORTS.publisher}/internal/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: topic || "AI agent economies", from: "dashboard" }),
+      });
+      const data = await resp.json();
+      res.json(data);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Published articles feed
+  app.get("/api/feed", async (_req, res) => {
+    try {
+      const resp = await fetch(`http://localhost:${AGENT_PORTS.publisher}/feed`);
+      const data = await resp.json();
+      res.json(data);
+    } catch {
+      res.json({ articles: [], totalPublished: 0 });
+    }
   });
 
   server.listen(AGENT_PORTS.dashboard, () => {

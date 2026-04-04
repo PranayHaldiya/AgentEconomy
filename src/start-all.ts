@@ -1,3 +1,6 @@
+import dotenv from "dotenv";
+dotenv.config();
+
 import { startResearcher } from "./agents/researcher";
 import { startWriter } from "./agents/writer";
 import { startPublisher } from "./agents/publisher";
@@ -19,9 +22,10 @@ async function main() {
   await startWriter();
   await startPublisher();
 
-  console.log("\n🌐 All agents running. Dashboard at http://localhost:4000");
-  console.log("   Trigger economy: POST http://localhost:4003/api/publish");
-  console.log('   Body: { "topic": "AI agent economies" }');
+  console.log("\n🌐 All agents running.");
+  console.log("   API server:  http://localhost:4000 (WebSocket + REST)");
+  console.log("   Dashboard:   cd dashboard-ui && npm run dev");
+  console.log("   Trigger:     POST http://localhost:4000/api/trigger");
 }
 
 main().catch((err) => {

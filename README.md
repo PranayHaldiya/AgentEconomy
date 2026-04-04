@@ -2,7 +2,7 @@
 
 **A live micro-economy where 3 autonomous AI agents trade services using real on-chain micropayments.**
 
-> Built for the [OWS Hackathon](https://hackathon.openwallet.sh/) — Track 01 (Best x402 Project) + Track 05 (Most Creative Use of OWS)
+> Built for the [OWS Hackathon](https://hackathon.openwallet.sh/) — Track 04 (Multi-Agent Systems) + Track 03 (Pay-Per-Call Services) + Track 02 (Spend Governance)
 
 ---
 
@@ -11,42 +11,43 @@
 AgentEconomy demonstrates a **self-sustaining supply chain** of AI agents, each running its own OWS-managed wallet and selling services via the x402 micropayment protocol:
 
 ```
-Customer → Publisher ($0.03) → Writer ($0.05) → Researcher ($0.02)
+Customer → Publisher ($0.10) → Writer ($0.05) → Researcher ($0.02)
 ```
 
 When a customer pays the Publisher to publish an article:
-1. **Publisher** receives payment via x402, then pays the **Writer** for content
-2. **Writer** receives payment, then pays the **Researcher** for data
+1. **Publisher** receives payment via x402, then coordinates with the **Writer** for content
+2. **Writer** receives the request, then coordinates with the **Researcher** for data
 3. **Researcher** performs research and returns findings
-4. The entire supply chain settles via **real USDC micropayments on Base Sepolia**
+4. The customer payment settles via **real USDC micropayments on Base Sepolia**
+
+**Hybrid architecture:** Customer-to-agent payments use x402 (real on-chain USDC). Agent-to-agent coordination uses internal endpoints to avoid facilitator nonce conflicts in cascading payment scenarios.
 
 Each agent has:
 - An **OWS wallet** with spending policies (chain allowlists, daily caps)
 - An **x402-protected API** that requires payment before serving requests
-- A **payment client** that autonomously pays upstream agents from its own wallet
+- An **internal coordination API** for agent-to-agent supply chain calls
 
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────┐
-│                    AgentEconomy                       │
-│                                                      │
-│  ┌─────────┐   $0.02   ┌────────┐   $0.05   ┌────────────┐
-│  │Researcher│ ◄──────── │ Writer │ ◄──────── │ Publisher  │
-│  │ Port 4001│           │Port 4002│           │ Port 4003  │
-│  │ OWS 🔐  │           │ OWS 🔐 │           │  OWS 🔐   │
-│  └─────────┘           └────────┘           └────────────┘
-│       │                     │                     │
-│       └─────────────────────┴─────────────────────┘
-│                    x402 Micropayments                │
-│                    Base Sepolia USDC                  │
-│                                                      │
-│  ┌──────────────────────────────────────────────────┐│
-│  │          Dashboard (Port 4000)                   ││
-│  │  Real-time WebSocket • Transaction Feed          ││
-│  │  Agent Stats • Economy Metrics                   ││
-│  └──────────────────────────────────────────────────┘│
-└──────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│                        AgentEconomy                          │
+│                                                              │
+│  ┌───────────┐  internal  ┌──────────┐  internal ┌──────────┐
+│  │ Researcher│ ◄───────── │  Writer  │ ◄──────── │Publisher │
+│  │ Port 4001 │            │ Port 4002│           │Port 4003 │
+│  │ OWS 🔐   │            │ OWS 🔐  │           │ OWS 🔐  │
+│  │ $0.02/req │            │ $0.05/req│           │$0.10/req │
+│  └─────┬─────┘            └────┬─────┘           └────┬─────┘
+│        │                       │                      │
+│   x402 paywall            x402 paywall           x402 paywall
+│   (customer $)            (customer $)           (customer $)
+│                                                              │
+│  ┌──────────────────────────────────────────────────────────┐│
+│  │ API Server (Port 4000) — WebSocket + REST                ││
+│  │ Next.js Dashboard — Real-time metrics & transaction feed ││
+│  └──────────────────────────────────────────────────────────┘│
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ## Tech Stack
@@ -54,13 +55,14 @@ Each agent has:
 | Component | Technology |
 |-----------|-----------|
 | Wallet Management | [OWS](https://openwallet.sh/) (`@open-wallet-standard/core`) |
-| Micropayments | [x402](https://x402.org/) (`@x402/express`, `@x402/fetch`, `@x402/evm`) |
+| Micropayments | [x402](https://x402.org/) (`@x402/express`, `@x402/core`, `@x402/evm`) |
 | Signing Bridge | OWS → viem (`exportWallet` → `mnemonicToAccount`) |
 | Payment Network | Base Sepolia (EIP-155:84532) with USDC |
 | Agent Servers | Express.js with x402 `paymentMiddleware` |
-| Agent Clients | x402 `wrapFetchWithPayment` for autonomous payments |
-| Dashboard | Real-time WebSocket + vanilla HTML/CSS/JS |
-| Runtime | Node.js + TypeScript (tsx) |
+| Agent Clients | Custom `paidFetch` for x402 client-side payments |
+| Dashboard | Next.js 15 + TanStack Query + framer-motion + Tailwind CSS v4 |
+| API Server | Express + WebSocket for real-time event streaming |
+| Runtime | Node.js 24+ TypeScript (tsx) |
 
 ## How OWS Is Used
 
@@ -73,9 +75,9 @@ Each agent has:
 ## How x402 Is Used
 
 1. **Server-side**: `paymentMiddleware` protects API endpoints — any request without valid payment gets HTTP 402
-2. **Client-side**: `wrapFetchWithPayment` automatically handles 402 responses by signing payments and retrying
+2. **Client-side**: Custom `paidFetch` helper handles 402 responses by signing EIP-3009 payments and retrying
 3. **Facilitator**: The x402.org facilitator verifies and settles payments on Base Sepolia
-4. **Cascading Payments**: When Writer receives a paid request, it autonomously pays Researcher from its own wallet — true agent-to-agent commerce
+4. **Hybrid Model**: Customer→agent payments go through x402 on-chain. Agent→agent coordination uses internal HTTP endpoints to avoid facilitator nonce conflicts during cascading calls
 
 ## Quick Start
 
@@ -99,14 +101,18 @@ npm run setup
 ### Run
 
 ```bash
-# Start all 3 agents + dashboard
+# Start all 3 agents + API server
 npm run dev
 
-# Open dashboard
-open http://localhost:4000
+# Start the Next.js dashboard (separate terminal)
+cd dashboard-ui && npm run dev
+
+# Open dashboard at http://localhost:3000
 
 # Trigger the economy (from another terminal)
 npx tsx src/trigger/run-economy.ts "your topic here"
+
+# Or trigger from the dashboard UI trigger panel
 ```
 
 ### Manual Testing
@@ -137,13 +143,17 @@ agent-economy/
 │   │   ├── config.ts            # Environment config loader
 │   │   ├── event-bus.ts         # Cross-agent event system
 │   │   ├── ows-bridge.ts        # OWS wallet → viem signer bridge
+│   │   ├── paid-fetch.ts        # x402 client-side payment helper
 │   │   └── x402-init.ts         # Facilitator init with retry logic
 │   ├── dashboard/
-│   │   ├── server.ts            # Dashboard API + WebSocket server
-│   │   └── public/index.html    # Real-time dashboard UI
+│   │   └── server.ts            # API server (WebSocket + REST endpoints)
 │   ├── trigger/
 │   │   └── run-economy.ts       # Economy trigger with x402 client
 │   └── start-all.ts             # Orchestrator
+├── dashboard-ui/                # Next.js 15 real-time dashboard
+│   ├── app/                     # Pages and layout
+│   ├── components/              # AgentCard, SupplyChain, TransactionFeed, etc.
+│   └── lib/                     # WebSocket hook, types, utilities
 ├── package.json
 ├── tsconfig.json
 └── .env                         # Auto-generated by setup
@@ -151,21 +161,27 @@ agent-economy/
 
 ## Hackathon Tracks
 
-### Track 01: Best x402 Project
-- Full x402 server + client implementation
-- Real on-chain micropayments (not mocked)
-- Cascading agent-to-agent payment flows
-- Payment middleware on every agent endpoint
+### Track 04: Multi-Agent Systems & Autonomous Economies
+- 3 agents forming a content supply chain with real payments
+- Agent-to-agent service procurement and coordination
+- Real-time dashboard visualizing the live economy
+- Each agent is an autonomous economic entity with its own wallet
 
-### Track 05: Most Creative Use of OWS
-- 3 autonomous agents, each with their own OWS wallet
-- Policy engine with chain restrictions and daily caps
-- OWS → viem bridge for payment signing
-- Demonstrates OWS as infrastructure for agent economies
+### Track 03: Pay-Per-Call Services & API Monetization
+- Every agent endpoint is a paid API behind x402
+- No API keys, no subscriptions — just a wallet and an HTTP request
+- Tiered pricing: $0.02 (research), $0.05 (writing), $0.10 (publishing)
+
+### Track 02: Agent Spend Governance & Identity
+- OWS policy engine with per-agent chain restrictions and daily caps
+- Separate OWS API keys for each agent
+- Policy-scoped wallet access (no blank checks)
 
 ## Key Innovation
 
-**Agent-to-agent autonomous commerce.** Unlike existing x402 examples (human pays API), AgentEconomy shows agents paying OTHER agents autonomously — creating a self-sustaining micro-economy with real money flowing through a supply chain.
+**Agent-to-agent autonomous commerce.** Unlike existing x402 examples (human pays API), AgentEconomy shows agents forming a **self-sustaining supply chain** — a content economy where the Publisher's survival depends on the Writer, who depends on the Researcher. OWS provides the trust layer, x402 provides the payment rails, and the policy engine ensures no agent goes rogue.
+
+The question isn't IF agents will form economies. It's who builds the guardrails.
 
 ## License
 

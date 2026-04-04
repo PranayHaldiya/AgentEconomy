@@ -11,8 +11,9 @@ import {
 } from "@open-wallet-standard/core";
 import * as fs from "fs";
 import * as path from "path";
+import * as os from "os";
 
-const VAULT_PATH = path.join(process.env.HOME || "~", ".ows-hackathon");
+const VAULT_PATH = path.join(process.env.HOME || process.env.USERPROFILE || os.homedir(), ".ows-hackathon");
 const ENV_FILE = path.join(__dirname, "../../.env");
 
 const AGENTS = [

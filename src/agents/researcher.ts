@@ -24,7 +24,14 @@ export async function startResearcher() {
   });
 
   const resourceServer = new x402ResourceServer(facilitatorClient)
-    .register("eip155:*", new ExactEvmScheme());
+    .register("eip155:*", new ExactEvmScheme())
+    .onBeforeVerify(async (ctx: any) => {
+      console.log(`[RESEARCHER] x402 onBeforeVerify: payment received`);
+    })
+    .onAfterSettle(async (ctx: any) => {
+      const r = ctx.result;
+      console.log(`[RESEARCHER] x402 onAfterSettle: success=${r?.success}, tx=${r?.transaction?.substring(0, 20)}, error=${r?.errorReason || r?.errorMessage || 'none'}`);
+    });
 
   // x402-protected endpoint
   app.use(
@@ -42,7 +49,7 @@ export async function startResearcher() {
           description: service.description,
           mimeType: "application/json",
         },
-      },
+      } as any,
       resourceServer,
       undefined,
       undefined,
@@ -50,15 +57,13 @@ export async function startResearcher() {
     )
   );
 
-  // The actual research service
-  app.post(service.endpoint, async (req, res) => {
-    const { topic } = req.body;
+  // Shared research handler — used by both x402 and internal endpoints
+  async function handleResearch(topic: string, source: string) {
     requestsServed++;
     totalRevenue += service.priceNum;
 
-    console.log(`[RESEARCHER] 📡 Research request: "${topic}"`);
+    console.log(`[RESEARCHER] 📡 Research request: "${topic}" (via ${source})`);
 
-    // Simulate research (in production, this would call Firecrawl/web APIs)
     const researchResult = {
       topic,
       findings: [
@@ -74,12 +79,11 @@ export async function startResearcher() {
       agent: "researcher",
     };
 
-    // Emit transaction event for dashboard
     economyBus.emit("economy", {
       type: "transaction",
       timestamp: new Date().toISOString(),
       data: {
-        from: "external",
+        from: source,
         to: "researcher",
         amount: service.priceNum,
         service: "research",
@@ -87,13 +91,12 @@ export async function startResearcher() {
       },
     });
 
-    // Emit agent status
     economyBus.emit("economy", {
       type: "agent_status",
       timestamp: new Date().toISOString(),
       data: {
         agent: "researcher",
-        balance: totalRevenue, // simplified - actual would check on-chain
+        balance: totalRevenue,
         totalRevenue,
         totalCosts: 0,
         profit: totalRevenue,
@@ -102,7 +105,19 @@ export async function startResearcher() {
     });
 
     console.log(`[RESEARCHER] ✅ Research complete. Revenue: $${totalRevenue.toFixed(4)}`);
-    res.json(researchResult);
+    return researchResult;
+  }
+
+  // x402-protected endpoint (for external customers)
+  app.post(service.endpoint, async (req, res) => {
+    const result = await handleResearch(req.body.topic, "external");
+    res.json(result);
+  });
+
+  // Internal endpoint (for agent-to-agent coordination — no x402)
+  app.post("/internal/research", async (req, res) => {
+    const result = await handleResearch(req.body.topic, req.body.from || "agent");
+    res.json(result);
   });
 
   // Health/status endpoint (free)
