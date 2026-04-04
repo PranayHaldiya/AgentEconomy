@@ -5,6 +5,7 @@
 > Built for the [OWS Hackathon](https://hackathon.openwallet.sh/) — Track 04 (Multi-Agent Systems) + Track 03 (Pay-Per-Call Services) + Track 02 (Spend Governance)
 
 ---
+<img width="1897" height="1224" alt="Screenshot 2026-04-04 004621" src="https://github.com/user-attachments/assets/b082f6dd-a6b8-48c1-8624-ea3cf88627f6" />
 
 ## What It Does
 
